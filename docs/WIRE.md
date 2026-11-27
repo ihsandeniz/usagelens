@@ -68,7 +68,7 @@ build already wrote it into `view_config.json`. Every other card can still be hi
                      "stale": false },         // ...and whether that reading is old
     "weekly":      { /* same shape */ },
     "weeklyModel": { /* same shape, plus "name" */ },
-    "thresholds":  { "warn": 75, "crit": 90 }   // THE source of truth — see below
+    "thresholds":  { "warn": 75, "crit": 90 }   // ~~THE source of truth~~ → compatibility copy of the top-level `thresholds` (2026-11-27, `usage/engine.py:727`) — see below
   },
   "spend": {
     "currency": "USD",
@@ -242,7 +242,7 @@ a CNY balance was rendered with a `$`. Every surface formats amounts using this 
 
 ## Thresholds
 
-`providers[0].limits.thresholds` is the **only** source of `warn` / `crit`. Surfaces must
+~~`providers[0].limits.thresholds` is the **only** source of `warn` / `crit`.~~ → The top-level `thresholds` is the source of `warn` / `crit`; `providers[0].limits.thresholds` carries the same pair for older consumers (2026-11-27, `usage/engine.py:727`, `tests/test_wire_contract.py:29`). Surfaces must
 not carry their own copy; a hardcoded 75/90 that happens to match today will silently
 diverge the moment the server's config changes. A single fallback constant per surface, used
 only when the server cannot be reached, is the one exception.
