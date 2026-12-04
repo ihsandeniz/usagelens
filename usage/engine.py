@@ -12,6 +12,7 @@ Kaynak dosyalar SADECE OKUNUR. Kalibrasyon kullanıcının state dizininde
 """
 import json
 import os
+import sys
 import threading
 import time
 from collections import namedtuple
@@ -36,7 +37,7 @@ USAGE_WEEKLY_WINDOW  = 7 * 24 * 3600       # sn — haftalık limit
 # gerçekten limit aşımı değil. Üstünü "bilinmiyor" say (bkz. bar() içindeki not).
 _CALIB_SANITY_PCT    = 110.0
 
-_CACHE = {}                                # {path: (mtime, size, [Turn...])}
+_CACHE = {}                                # {path: (mtime, size, [Turn...], inode, offset)}
 _LOCK  = threading.Lock()
 
 # ms=epoch ms · model=ham model str · units=ağırlıklı birim · raw=ham token toplamı
@@ -84,6 +85,96 @@ def _iso_to_ms(ts: str):
         return None
 
 
+def _turn_of(o: dict, alt_ajan_yolu: bool):
+    """Bir transcript satırı → Turn ya da None (kullanım taşımıyorsa)."""
+    msg = o.get('message')
+    if not isinstance(msg, dict):
+        return None
+    u = msg.get('usage')
+    ts = o.get('timestamp')
+    if not isinstance(u, dict) or not ts:
+        return None
+    ms = _iso_to_ms(ts)
+    if ms is None:
+        return None
+    model = msg.get('model', '')
+    inp = u.get('input_tokens', 0) or 0
+    out_ = u.get('output_tokens', 0) or 0
+    cc  = u.get('cache_creation_input_tokens', 0) or 0
+    cr  = u.get('cache_read_input_tokens', 0) or 0
+    cc_bol = u.get('cache_creation')
+    cc1h = (cc_bol.get('ephemeral_1h_input_tokens', 0) or 0) \
+        if isinstance(cc_bol, dict) else 0
+    raw = inp + out_ + cc + cr
+    # Ağırlıklı limit birim heuristigi: output 4×, input 1×, cache_write (cc) 1×, cache_read (cr) 0.1×.
+    # Bu ağırlıklar gerçek /usage % ile kalibrasyon dosyasında çapalanır (usage_calib.json).
+    # Sayısal katsayıları değiştirmek kalibrasyon ilişkisini bozar — düzeltmeden önce live veriyle doğrula.
+    units = _model_weight(model) * (out_ * 4 + inp + cc + cr * 0.1)
+    # model / oturum / sürüm on binlerce turda aynı birkaç değerdir; json her satırda yeni
+    # bir kopya üretir. intern tek kopyada toplar (bellekte duran tek şey bu Turn'ler).
+    return Turn(ms, _intern(model), units, raw, inp, out_, cc, cr,
+                msg.get('id') or '',
+                _intern(o.get('sessionId') or ''),
+                o.get('requestId') or '',
+                o.get('isSidechain') is True or alt_ajan_yolu,
+                _intern(o.get('version') or ''), cc1h)
+
+
+def _intern(s):
+    return sys.intern(s) if type(s) is str else s
+
+
+def _read_turns(f, stt, cached, alt_ajan_yolu: bool):
+    """Dosyanın turn'leri → (turns, offset). OSError çağırana çıkar.
+
+    Transcript yalnız sona eklenir. Önceki okumadan bu yana büyümüşse yalnız eklenen
+    kısım okunur: eskiden dosya her değiştiğinde baştan okunuyordu, açık bir oturumun
+    onlarca MB'lık dosyası her yenilemede yeniden (ölçüm 2026-12-04: 8,5 saatte 13 GB okuma).
+    `cached` = (mtime, size, turns, inode, offset) ya da None; liste yerinde değişmez
+    (başka bir istek aynı anda eski listeyi okuyor olabilir)."""
+    turns, offset = [], 0
+    with open(f, 'rb') as fh:
+        if (cached and len(cached) >= 5 and cached[3] == stt.st_ino
+                and 0 < cached[4] <= stt.st_size and cached[1] <= stt.st_size):
+            # Devam noktası hâlâ bir satır sonuysa dosya yeniden yazılmamıştır.
+            fh.seek(cached[4] - 1)
+            if fh.read(1) == b'\n':
+                turns, offset = list(cached[2]), cached[4]
+            else:
+                fh.seek(0)
+        # aynı dosyada dedup anahtarı → turns'teki sıra
+        sira = {dk: i for i, dk in enumerate(map(_dedup_key, turns)) if dk is not None}
+        for line in fh:
+            tam = line.endswith(b'\n')
+            o = None
+            if b'"usage"' in line:
+                try:
+                    o = json.loads(line)
+                except ValueError:       # UnicodeDecodeError dahil
+                    o = None
+            if not tam and o is None and b'"usage"' in line:
+                break                    # yazımı süren son satır: sonraki turda yeniden okunur
+            offset += len(line)
+            if not isinstance(o, dict):
+                continue
+            t = _turn_of(o, alt_ajan_yolu)
+            if t is None:
+                continue
+            # Bir yanıt birkaç satıra yazılır; output_tokens son satırda
+            # tamamlanır (Haiku 5.5'te ilk satır gerçeğin 3,5'te biri, ölçüm
+            # 2026-11-05). Zaman ilk satırdan kalır, sayılar son satırdan.
+            dk = _dedup_key(t)
+            if dk in sira:
+                i = sira[dk]
+                turns[i] = t._replace(ms=turns[i].ms)
+            else:
+                if dk is not None:
+                    sira[dk] = len(turns)
+                turns.append(t)
+        _paths.drop_page_cache(fh)
+    return turns, offset
+
+
 def _scan_turns(since_ms: int):
     """since_ms'ten yeni turn'ler (dedup'lı). Dosya-mtime cache'li."""
     out = []
@@ -117,61 +208,12 @@ def _scan_turns(since_ms: int):
         if cached and cached[0] == stt.st_mtime and cached[1] == stt.st_size:
             turns = cached[2]
         else:
-            turns = []
-            sira = {}          # aynı dosyada dedup anahtarı → turns'teki sıra
             try:
-                with f.open(encoding='utf-8') as fh:
-                    for line in fh:
-                        if '"usage"' not in line:
-                            continue
-                        try:
-                            o = json.loads(line)
-                        except ValueError:
-                            continue
-                        msg = o.get('message')
-                        if not isinstance(msg, dict):
-                            continue
-                        u = msg.get('usage')
-                        ts = o.get('timestamp')
-                        if not isinstance(u, dict) or not ts:
-                            continue
-                        ms = _iso_to_ms(ts)
-                        if ms is None:
-                            continue
-                        model = msg.get('model', '')
-                        inp = u.get('input_tokens', 0) or 0
-                        out_ = u.get('output_tokens', 0) or 0
-                        cc  = u.get('cache_creation_input_tokens', 0) or 0
-                        cr  = u.get('cache_read_input_tokens', 0) or 0
-                        cc_bol = u.get('cache_creation')
-                        cc1h = (cc_bol.get('ephemeral_1h_input_tokens', 0) or 0) \
-                            if isinstance(cc_bol, dict) else 0
-                        raw = inp + out_ + cc + cr
-                        # Ağırlıklı limit birim heuristigi: output 4×, input 1×, cache_write (cc) 1×, cache_read (cr) 0.1×.
-                        # Bu ağırlıklar gerçek /usage % ile kalibrasyon dosyasında çapalanır (usage_calib.json).
-                        # Sayısal katsayıları değiştirmek kalibrasyon ilişkisini bozar — düzeltmeden önce live veriyle doğrula.
-                        units = _model_weight(model) * (out_ * 4 + inp + cc + cr * 0.1)
-                        t = Turn(ms, model, units, raw, inp, out_, cc, cr,
-                                 msg.get('id') or '',
-                                 o.get('sessionId') or '',
-                                 o.get('requestId') or '',
-                                 o.get('isSidechain') is True or alt_ajan_yolu,
-                                 o.get('version') or '', cc1h)
-                        # Bir yanıt birkaç satıra yazılır; output_tokens son satırda
-                        # tamamlanır (Haiku 5.5'te ilk satır gerçeğin 3,5'te biri, ölçüm
-                        # 2026-11-05). Zaman ilk satırdan kalır, sayılar son satırdan.
-                        dk = _dedup_key(t)
-                        if dk in sira:
-                            i = sira[dk]
-                            turns[i] = t._replace(ms=turns[i].ms)
-                        else:
-                            if dk is not None:
-                                sira[dk] = len(turns)
-                            turns.append(t)
+                turns, offset = _read_turns(f, stt, cached, alt_ajan_yolu)
             except OSError:
                 continue
             with _LOCK:
-                _CACHE[key] = (stt.st_mtime, stt.st_size, turns)
+                _CACHE[key] = (stt.st_mtime, stt.st_size, turns, stt.st_ino, offset)
         for t in turns:
             if t.ms < since_ms:
                 continue
@@ -485,8 +527,45 @@ def _overlay_live(out: dict, now_ms: int):
         mn = (out['weeklyModel'].get('name') or '').lower()
         apply(out['weeklyModel'], 'seven_day_opus' if 'opus' in mn else
               'seven_day_sonnet' if 'sonnet' in mn else 'seven_day', week_win)
+    _overlay_scoped(out, lv.get('scoped'), stale, now_ms, week_win)
     out['source'] = 'live'
     out['calibrated'] = True     # canlı = kalibrasyona gerek yok
+
+
+def _overlay_scoped(out: dict, scoped, stale: bool, now_ms: int, week_win: int):
+    """Model başı haftalık sınırı ("Yalnızca Fable") `weeklyModel` barına yaz.
+
+    Claude uygulaması haftalık sınırı iki satır gösterir: tüm modeller ve tek model. İkincisi
+    daha erken dolabilir (2026-12-04: tüm %39, Fable %74) ve onu göstermeyen yüzey "rahatsın"
+    der. Birden çok kapsamlı sınır varsa en dolu olan yazılır. Sıfırlanma anı geçmiş okuma
+    artık geçerli değildir, yazılmaz."""
+    best = None
+    for s in scoped if isinstance(scoped, list) else []:
+        pct = s.get('utilization') if isinstance(s, dict) else None
+        if not isinstance(pct, (int, float)) or isinstance(pct, bool):
+            continue
+        rms, rsec = _reset_in(s.get('resets_at'), now_ms)
+        if rms and rms <= now_ms:
+            continue
+        if best is None or pct > best[0]['utilization']:
+            best = (s, rms, rsec)
+    if best is None:
+        return
+    s, rms, rsec = best
+    eski = out.get('weeklyModel') or {}
+    ayni = (eski.get('name') or '').lower() == s['name'].lower()
+    out['weeklyModel'] = {
+        # units/budget kalibrasyondaki modele aittir; başka modelin yüzdesinin yanında durmaz
+        'units': eski.get('units') if ayni else None,
+        'rawTokens': eski.get('rawTokens') if ayni else None,
+        'budget': eski.get('budget') if ayni else None,
+        'pct': s['utilization'], 'calibSuspect': None,
+        'resetAtMs': rms or None, 'resetInSec': rsec,
+        'forecast': (_compute_forecast(s['utilization'], now_ms - (rms - week_win), rms,
+                                       now_ms, week_win) if rms else None),
+        'name': s['name'], 'live': True,
+        'stale': bool(stale or s.get('stale')),
+    }
 
 
 def calibrate_usage(req) -> tuple:

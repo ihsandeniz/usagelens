@@ -196,6 +196,26 @@ def atomic_write_text(path, text: str, encoding: str = 'utf-8') -> Path:
     return path
 
 
+def drop_page_cache(fh) -> None:
+    """Tell the kernel we are done with this file's cached pages (Linux; no-op elsewhere).
+
+    The tracker reads gigabytes of other tools' transcripts once and keeps only a few
+    numbers per line. The pages it read stay in the kernel's file cache, and on systemd
+    that cache is charged to *our* service: `systemctl status` showed 4.5 GB for a process
+    whose own memory was 240 MB (measured 2026-12-04). Nothing was leaking, but the figure
+    was ours to answer for. Only clean pages are dropped; a writer's unflushed data stays.
+    Opt out with USAGE_KEEP_PAGECACHE=1."""
+    if os.environ.get('USAGE_KEEP_PAGECACHE') == '1':
+        return
+    advise = getattr(os, 'posix_fadvise', None)
+    if advise is None:
+        return
+    try:
+        advise(fh.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
 def ensure_utf8_output() -> None:
     """`→`, `◐` and `█` must not be able to kill the process.
 

@@ -38,6 +38,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from .. import platform as _paths
 from .. import pricing
 
 PROVIDER_ID = 'codex'
@@ -198,6 +199,7 @@ def _parse_file(fp: Path):
                 out = int(last.get('output_tokens') or 0)
                 events.append((ms, cur_model, inp, cached, out,
                                _olay_anahtari(fp, line_idx, inp, cached, out, total)))
+            _paths.drop_page_cache(fh)
     except OSError:
         return [], {}, False
     return events, rate_obs, hit_limit
@@ -405,6 +407,7 @@ def limit_gecmisi(pencere: str = 'five_hour'):
                                               'k': 'codex'})
                 if last:
                     olaylar.append((ms, model, max(0, inp - cached), out))
+            _paths.drop_page_cache(fh)
     gozlemler.sort(key=lambda g: g['t'])
     olaylar.sort()
     return gozlemler, olaylar

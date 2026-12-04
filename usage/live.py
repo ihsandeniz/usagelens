@@ -7,6 +7,8 @@ Canlı gerçek limit — Anthropic'in kendi usage endpoint'i (Claude Code'un /us
 
 Kalibrasyon GEREKTİRMEZ — Anthropic'in kendi utilization %'si. Yanıt alanları (binary'den):
   five_hour · seven_day · seven_day_opus · seven_day_sonnet → utilization / resets_at / remaining.
+  limits[] → kind session | weekly_all | weekly_scoped (scope.model.display_name, ör. "Fable"):
+  uygulamadaki "Yalnızca Fable" satırının kaynağı (2026-12-04 ölçümü) → sonuçta `scoped`.
 
 GÜVENLİK & NEZAKET:
   - Token'ı SADECE OKUR, asla yazmaz/yenilemez (paylaşılan credentials'ı bozmamak için).
@@ -37,8 +39,16 @@ LIVE_FRESHNESS_SEC = 10 * 60.0
 RETRY_DEFAULT_SEC = 300.0
 RETRY_MAX_SEC     = 3600.0
 
+# Model başı haftalık sınır ("Yalnızca Fable") durum satırı kaydında YOK; yalnız oauth/usage
+# yanıtının `limits[]` dizisinde gelir. Durum satırı tazeyken ana yüzdeler için ağa çıkılmaz,
+# ama bu satır için 10 dakikada en çok bir istek atılır; 30 dakikadan eski okuma 'stale'.
+SCOPED_REFRESH_SEC = 10 * 60.0
+SCOPED_STALE_SEC   = 30 * 60.0
+
 _LOCK  = threading.Lock()
 _CACHE = None               # (fetched_at, result_dict)
+_SCOPED = None              # (fetched_at, [kapsamlı sınır satırı...]) — son ağ yanıtından
+_SCOPED_TRY_AT = 0.0        # son yenileme denemesi (başarısızsa da 10 dk beklenir)
 _RETRY_AT = 0.0             # bu epoch saniyesine kadar ağa çıkma (429 bekleme süresi)
 
 
@@ -90,6 +100,35 @@ def _parse(payload: dict) -> dict:
         if nw:
             windows[k] = nw
     return windows
+
+
+def _parse_scoped(payload) -> list:
+    """`limits[]` içinden kapsamlı (model/yüzey başı) sınırlar: [{kind, name, utilization,
+    resets_at, active}]. Oturum ve "tüm modeller" satırları buraya girmez (onlar pencere)."""
+    out = []
+    rows = payload.get('limits') if isinstance(payload, dict) else None
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict) or not isinstance(r.get('scope'), dict):
+            continue
+        pct = r.get('percent_precise')
+        if not isinstance(pct, (int, float)) or isinstance(pct, bool):
+            pct = r.get('percent')
+        if not isinstance(pct, (int, float)) or isinstance(pct, bool):
+            continue
+        name = None
+        for key in ('model', 'surface'):
+            part = r['scope'].get(key)
+            if isinstance(part, dict):
+                part = part.get('display_name') or part.get('id')
+            if isinstance(part, str) and part.strip():
+                name = part.strip()[:40]
+                break
+        if not name:
+            continue
+        out.append({'kind': str(r.get('kind') or 'scoped')[:40], 'name': name,
+                    'utilization': round(float(pct), 1), 'resets_at': r.get('resets_at'),
+                    'active': r.get('is_active') is True})
+    return out
 
 
 def _retry_after_sec(headers) -> float:
@@ -249,7 +288,74 @@ def _with_freshness(res: dict, fetched_at: float, now: float) -> dict:
     return out
 
 
+def _scoped_latest():
+    """Bellekteki ve diskteki son ağ yanıtından yeni olanın kapsamlı satırları. _LOCK dışında."""
+    global _SCOPED
+    d = _load_disk_cache()          # başka süreç (CLI, durum satırı kancası) yenilemiş olabilir
+    if d and isinstance(d[1].get('raw'), dict) and (not _SCOPED or d[0] > _SCOPED[0]):
+        with _LOCK:
+            if not _SCOPED or d[0] > _SCOPED[0]:
+                _SCOPED = (d[0], _parse_scoped(d[1]['raw']))
+    return _SCOPED
+
+
+def _refresh_scoped(now: float) -> None:
+    """Durum satırı ana yüzdeleri karşılarken kapsamlı satır için seyrek ağ isteği."""
+    global _SCOPED, _SCOPED_TRY_AT, _RETRY_AT
+    with _LOCK:
+        if now - _SCOPED_TRY_AT < SCOPED_REFRESH_SEC:
+            return
+        if _RETRY_AT < now:
+            _RETRY_AT = max(_RETRY_AT, _load_retry_at(now))
+        if now < _RETRY_AT:
+            return
+        _SCOPED_TRY_AT = now
+    res = _fetch_raw()
+    with _LOCK:
+        if res.get('rateLimited'):
+            _RETRY_AT = time.time() + float(res.get('retryAfterSec') or RETRY_DEFAULT_SEC)
+            _save_retry_at(_RETRY_AT)
+        elif res.get('ok'):
+            at = time.time()
+            _save_disk_cache(at, res)
+            _SCOPED = (at, _parse_scoped(res.get('raw')))
+
+
+def _with_scoped(res: dict, now: float) -> dict:
+    """Sonuca `scoped` listesini ekle: her satır kendi okuma anı ve bayatlık işaretiyle."""
+    global _SCOPED
+    if not isinstance(res, dict) or not res.get('ok'):
+        return res
+    at_ms = res.get('fetchedAtMs')
+    if isinstance(res.get('raw'), dict) and isinstance(at_ms, (int, float)):
+        with _LOCK:
+            if not _SCOPED or at_ms / 1000.0 > _SCOPED[0]:
+                _SCOPED = (at_ms / 1000.0, _parse_scoped(res['raw']))
+    sc = _scoped_latest()
+    if res.get('source') == 'statusline' and (not sc or now - sc[0] > SCOPED_REFRESH_SEC):
+        _refresh_scoped(now)
+        sc = _SCOPED
+    if not sc:
+        return res
+    age = max(0.0, now - sc[0])
+    res['scoped'] = [{**r, 'atMs': int(sc[0] * 1000), 'stale': age > SCOPED_STALE_SEC}
+                     for r in sc[1]]
+    return res
+
+
 def fetch(force: bool = False) -> dict:
+    """TTL-cache'li canlı limit + kapsamlı (model başı) haftalık satırlar."""
+    import os
+    res = _fetch_main(force)
+    if os.environ.get('USAGE_DEMO') == '1':
+        return res
+    try:
+        return _with_scoped(res, time.time())
+    except Exception:
+        return res                  # kapsamlı satır ek bilgi; ana yüzdeleri düşürmesin
+
+
+def _fetch_main(force: bool = False) -> dict:
     """TTL-cache'li canlı limit. force=True cache'i atlar (dikkat: 429 riski)."""
     import os
     if os.environ.get('USAGE_DEMO') == '1':

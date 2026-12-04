@@ -17,6 +17,21 @@ Release notes for 0.6.2 and earlier live on the
   card marked "manual", under a new **Manual** tab, instead of being silently absent.
 - **`GET /v1/limits`.** One flat row per provider (percentage, level, reset, remaining
   credits) for status bars and widgets. It never carries a money amount.
+- **The model-only weekly limit ("Fable only").** The Claude app shows two weekly limits:
+  all models, and one model. The second one fills first for heavy users of that model and
+  was missing here. It is now the third Claude bar (panel, waybar tooltip, tray, CLI,
+  `weeklyModel` in `/v1/usage` and `/v1/limits`) and counts toward the headline percentage.
+
+### Fixed
+
+- **`systemctl status` showed gigabytes for a 240 MB process.** The tracker reads every
+  recent transcript once; the kernel kept those pages in its file cache and systemd charged
+  them to the service (4.5 GB on a machine with 7 GB of transcripts). Nothing leaked, but
+  the tracker now hands those pages back after reading each file. Set
+  `USAGE_KEEP_PAGECACHE=1` to keep the old behaviour.
+- **A growing transcript is no longer re-read from the start.** Only the appended part is
+  parsed, so an open Claude Code session costs kilobytes per refresh instead of its whole
+  file.
 
 ### Changed
 

@@ -67,7 +67,13 @@ build already wrote it into `view_config.json`. Every other card can still be hi
                      "live": true,             // this percentage came from the live endpoint
                      "stale": false },         // ...and whether that reading is old
     "weekly":      { /* same shape */ },
-    "weeklyModel": { /* same shape, plus "name" */ },
+    "weeklyModel": { /* same shape, plus "name" — the model-scoped weekly limit the Claude
+                        app shows as e.g. "Fable only". Filled from `limits[]` of Anthropic's
+                        usage endpoint (kind `weekly_scoped`); `name` is its display name.
+                        That row is not in the status-line record, so it is refreshed over the
+                        network at most every 10 min and marked `stale` after 30. `used` /
+                        `budget` are null unless calibration named the same model. With no
+                        scoped limit on the account: `pct: null` (does not apply). */ },
     "thresholds":  { "warn": 75, "crit": 90 }   // ~~THE source of truth~~ → compatibility copy of the top-level `thresholds` (2026-11-27, `usage/engine.py:727`) — see below
   },
   "spend": {
