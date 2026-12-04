@@ -6,6 +6,16 @@
       "balance": {
         "remaining": "number"
       },
+      "buckets": [
+        {
+          "group": "string",
+          "id": "string",
+          "pct": "number",
+          "remainingPct": "number",
+          "resetAtMs": "number",
+          "window": "string"
+        }
+      ],
       "byDay": [
         {
           "day": "string",
@@ -25,6 +35,10 @@
           "usd": "number"
         }
       ],
+      "credits": {
+        "monthly": "number",
+        "permanent": "number"
+      },
       "currency": "string",
       "error": "null",
       "experimental": "bool",
@@ -68,6 +82,7 @@
           },
           "limitId": "string",
           "live": "bool",
+          "name": "string",
           "observedAtMs": "number",
           "pct": "number",
           "reachedType": "null",
@@ -79,6 +94,12 @@
           "used": "null",
           "windowMinutes": "number"
         }
+      },
+      "manual": {
+        "asOf": "null",
+        "note": "string",
+        "url": "string",
+        "value": "null"
       },
       "modelCount": "number",
       "models": [
@@ -104,6 +125,7 @@
         }
       ],
       "sessions": "number",
+      "source": "string",
       "spend": {
         "month": "number",
         "today": "number"

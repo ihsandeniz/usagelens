@@ -201,6 +201,38 @@ Keys live in **one file**, `~/.config/usage-tracker/env` (created by `install.sh
 | OpenAI | `OPENAI_ADMIN_KEY` | Costs API spend — needs an **admin** key (project key → 401) | Platform → *Admin keys* |
 | ElevenLabs | `ELEVENLABS_API_KEY` | character quota + monthly reset | ElevenLabs → *Profile* |
 
+Two cards need **no key, only the vendor's own CLI** (it keeps its own login; usagelens
+never opens its credential file):
+
+| Provider | CLI | Shows | Command it runs |
+|---|---|---|---|
+| Antigravity | `agy` | weekly quota bar + reset | `agy usage --json` |
+| Meshy | `meshy` (meshy-cli) | remaining credits + monthly reset — no bar, Meshy reports no total | `meshy balance` |
+
+Both are read-only report commands, run at most once every 5 minutes. A CLI outside the
+service's `PATH` is still found in `~/.local/bin` and `~/.nvm/versions/node/*/bin`;
+`AGY_BIN` / `MESHY_BIN` point at any other location.
+
+### Subscriptions that cannot be measured
+
+Some services have no CLI, no local log and no balance endpoint (a web-only image, video or
+music tool, a chat plan used in the browser). List them in
+`~/.config/usage-tracker/manual_providers.json` and each gets a grey **manual** card (and a
+row in `/v1/limits` with `measured: false`) instead of being silently absent:
+
+```json
+{"providers": [
+  {"id": "midjourney", "name": "Midjourney", "plan": "Basic",
+   "note": "Web only. Check the account page.",
+   "url": "https://www.midjourney.com/account",
+   "value": "about half left", "asOf": "2026-12-04"}
+]}
+```
+
+Only `id` (lowercase letters, digits, `-`, `_`) and `name` are required. `value` is free
+text you typed and is shown as "entered by hand" with its date — it is never turned into a
+percentage. A row whose `id` matches a measured provider is ignored: a measured number wins.
+
 ### Experimental providers
 
 These adapters exist, but **nobody has seen a successful reply from them yet** — the field
@@ -248,7 +280,7 @@ not your balance.
 |---|---|---|
 | **Spend** | Today / Yesterday / 30-day **$** + per-model + 30-day chart | `~/.claude/projects/**/*.jsonl` tokens × real prices |
 | **Limits** | Session (5h) + Weekly usage %, reset countdown | Anthropic's own `/api/oauth/usage` (real), local estimate as fallback |
-| **Providers** | 16 adapters: real $ (OpenRouter, OpenAI), quota (ElevenLabs), local (Ollama, LM Studio, Jan), local-log tokens (Codex) — plus experimental ones (DeepSeek, Novita, DeepInfra, Hugging Face, Together, Cody, Windsurf, Aider, Continue; see *Experimental providers*) | each provider's API / local files |
+| **Providers** | 18 adapters: real $ (OpenRouter, OpenAI), quota (ElevenLabs, Meshy credits), local (Ollama, LM Studio, Jan), local-log tokens (Codex), subscription limit via the vendor CLI (Antigravity) — plus experimental ones (DeepSeek, Novita, DeepInfra, Hugging Face, Together, Cody, Windsurf, Aider, Continue; see *Experimental providers*) | each provider's API / local files |
 
 ### Is the data real?
 
@@ -463,6 +495,7 @@ Provider adapters live in `usage/providers/`. Each module exposes `collect(days)
 | `GET /api/context[?breakdown=0]` | Context-window fill of every open Claude Code session |
 | `GET /api/limit-kutu` | Limit Black Box: this window's units per 1%, usual, 2×-faster flag, model / subagent / cache-read shares (no session ids) |
 | `GET /v1/usage` | Stable wire-format (`schema: usage/v1`) — used by the waybar feeder |
+| `GET /v1/limits` | One flat row per provider (`schema: limits/v1`): `pct`, `level`, `resetAtMs`, `remaining` — **never a money amount**; unmeasured (`manual`) rows are listed with `measured: false` |
 | `GET /api/settings` | Thresholds, refresh, display currency + key **names** and set/unset |
 | `POST /api/settings` | Change them (validated; keys are refused by design) |
 
@@ -491,6 +524,9 @@ your scripts. The fields, the compatibility rules and what changed when are in
   (calls Anthropic) — also refuse other sites (`Sec-Fetch-Site: cross-site|same-site`, or a
   foreign `Origin`), so a page cannot trigger them with a blind `no-cors` request.
 - No endpoint ever returns an API key's value, and none writes one.
+- The Antigravity and Meshy cards start that vendor's CLI with a fixed, read-only argument
+  list (`usage --json` / `balance`) — no shell, no prompt, nothing generated, at most once
+  per 5 minutes. Hide the card in **View** and the CLI is never started.
 - The Claude desktop app's percentage history is read, never written or copied; its account id
   is dropped while parsing. `usage-tracker kanit` refuses to print if its output looks personal.
 
@@ -511,7 +547,7 @@ to it; the short version is *write the failing test first, and assert the number
 ## Roadmap
 
 - [x] Spend + real prices, live Claude limits (no calibration)
-- [x] Multi-provider adapters — 16 across 4 kinds (spend / tokens / local / quota)
+- [x] Multi-provider adapters — 18 across 5 kinds (spend / tokens / local / quota / limit), plus hand-written `manual` rows for subscriptions that cannot be measured
   - real $: OpenRouter, OpenAI (Costs API, admin key), DeepSeek *(balance API — documented, candidate)*
   - credit/quota: ElevenLabs, HuggingFace, Together, Novita, DeepInfra *(some candidate — verify with a live key)*
   - local ($0): Ollama, LM Studio, Jan

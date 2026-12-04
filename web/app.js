@@ -26,6 +26,9 @@ const I18N = {
     priceFull: '✓ full price', priceEst: '≈ {n} models estimated', gotoCard: 'go to card', monthly: 'Monthly',
     remaining: 'Remaining', resetLabel: 'Resets', activeWord: 'active', noProviders: 'no providers',
     bQuota: 'quota', bLocal: 'local', bLocalLog: 'local log', bSub: 'subscription', saving: 'saving…',
+    bManual: 'manual', manualWord: 'manual', manualUnknown: 'not measured',
+    manualWhy: 'No CLI, log or balance endpoint on this machine — this row is here so the list stays complete.',
+    manualEntered: 'entered by hand', manualCheck: 'check here ↗', credMonthly: 'Monthly', credPermanent: 'Permanent',
     notCalibrated: 'not calibrated', viewLoadFail: 'Could not load the view settings', savedOk: '✓ saved',
     noConfigured: 'No providers configured.', costWord: 'cost',
     spendNote: '1M-context (opus[1m]) premium and batch/service_tier discounts cannot be separated; estimated models can be corrected in price_overrides.json; tokens with an unknown price are left out of the $ total.',
@@ -47,7 +50,7 @@ const I18N = {
     viewLocked: 'The Claude card cannot be hidden — the waybar badge, the tray and `guard` all read it.',
     footerSrc: 'source: ~/.claude/projects + ~/.codex + OpenRouter API (read-only)',
     provSearchPlaceholder: 'Search provider name...', provTabAll: 'All', provTabActive: 'Active',
-    provTabApi: 'API key', provTabLocal: 'On disk', provNoMatch: 'No matches',
+    provTabApi: 'API key', provTabLocal: 'On disk', provTabManual: 'Manual', provNoMatch: 'No matches',
     provClearSearch: 'Clear the search',
     settings: 'Settings', setWarn: 'Warn threshold %', setCrit: 'Critical threshold %',
     setRefresh: 'Refresh (s)', setCurrency: 'Display currency', setSave: 'Save',
@@ -105,6 +108,9 @@ const I18N = {
     priceFull: '✓ tam fiyat', priceEst: '≈ {n} model tahmini', gotoCard: 'karta git', monthly: 'Aylık',
     remaining: 'Kalan', resetLabel: 'Sıfırlanma', activeWord: 'aktif', noProviders: 'sağlayıcı yok',
     bQuota: 'kota', bLocal: 'yerel', bLocalLog: 'yerel-log', bSub: 'abonelik', saving: 'kaydediliyor…',
+    bManual: 'elle', manualWord: 'elle', manualUnknown: 'ölçülmüyor',
+    manualWhy: 'Bu makinede CLI, kayıt ya da bakiye ucu yok — liste eksik görünmesin diye satır burada.',
+    manualEntered: 'elle girildi', manualCheck: 'buradan bak ↗', credMonthly: 'Aylık', credPermanent: 'Kalıcı',
     notCalibrated: 'kalibrasyon yapılmamış', viewLoadFail: 'Yapılandırma yüklenemedi', savedOk: '✓ kaydedildi',
     noConfigured: 'Yapılandırılmış sağlayıcı yok.', costWord: 'maliyet',
     spendNote: '1M-context (opus[1m]) premium ve batch/service_tier indirimi ayrıştırılmaz; estimate modelleri price_overrides.json ile düzeltilebilir; unknown fiyatlı tokenlar $ toplamına dahil edilmez.',
@@ -126,7 +132,7 @@ const I18N = {
     viewLocked: 'Claude kartı gizlenemez — waybar rozeti, tepsi ikonu ve `guard` bu kartı okuyor.',
     footerSrc: 'kaynak: ~/.claude/projects + ~/.codex + OpenRouter API (salt-okunur)',
     provSearchPlaceholder: 'Sağlayıcı adı ara...', provTabAll: 'Hepsi', provTabActive: 'Aktif',
-    provTabApi: 'API anahtarı', provTabLocal: 'Diskten', provNoMatch: 'Eşleşme yok',
+    provTabApi: 'API anahtarı', provTabLocal: 'Diskten', provTabManual: 'Elle', provNoMatch: 'Eşleşme yok',
     provClearSearch: 'Aramayı temizle',
     settings: 'Ayarlar', setWarn: 'Uyarı eşiği %', setCrit: 'Kritik eşik %',
     setRefresh: 'Yenileme (sn)', setCurrency: 'Görüntüleme para birimi', setSave: 'Kaydet',
@@ -425,12 +431,13 @@ function renderGlanceStrip(usage, providers) {
   }
   // Diğer sağlayıcılar — tür bazlı manşet
   for (const c of providers) {
-    let dot = c.status === 'ok' ? 'ok' : c.status === 'offline' ? 'off' : 'err';
+    let dot = c.status === 'ok' ? 'ok' : (c.status === 'offline' || c.status === 'manual') ? 'off' : 'err';
     let val = '—', vcls = 'muted', pct = null;
     // Kartı bir limit yayınlıyorsa manşet ODUR — bir duvara ne kadar yaklaştığın, o gün
     // ne kadar token harcadığından daha acil bir bilgidir. Claude satırıyla aynı kural.
     const hiLimit = highestLimit(c);
     if (c.status === 'error') { val = t('errWord'); vcls = 'crit'; dot = 'err'; }
+    else if (c.kind === 'manual') { val = t('manualWord'); vcls = 'muted'; }
     else if (hiLimit != null) { pct = hiLimit; dot = pctCls(pct); vcls = pctCls(pct); val = Math.round(pct) + '%'; }
     else if (c.kind === 'spend') {
       if (c.limit && c.limit.pct != null) { pct = c.limit.pct; dot = pctCls(pct); vcls = pctCls(pct); val = Math.round(pct) + '%'; }
@@ -444,6 +451,8 @@ function renderGlanceStrip(usage, providers) {
       else { val = (c.modelCount || 0) + ' model'; vcls = 'ok'; }
     } else if (c.kind === 'quota') {
       if (c.quota && c.quota.pct != null) { pct = c.quota.pct; dot = pctCls(pct); vcls = pctCls(pct); val = Math.round(pct) + '%'; }
+      // Yalnız "kalan" bildiren kota (Meshy kredisi): payda yok → yüzde uydurma, kalanı yaz.
+      else if (c.quota && c.quota.remaining != null) { val = fmtCount(c.quota.remaining); vcls = 'ok'; }
     }
     items.push(gchip(c.name, dot, val, vcls, pct, '#prov-' + c.id));
   }
@@ -506,7 +515,8 @@ function filterProviders(list, selectedTab, searchQuery) {
     filtered = filtered.filter(c => c.status === 'ok' || c.status === 'partial');
   } else if (selectedTab === 'api') {
     // API: sağlayıcının ucuna gidiyoruz, ANAHTAR gerekiyor. spend ($) + quota (kota).
-    filtered = filtered.filter(c => ['spend', 'quota'].includes(c.kind));
+    // `source: 'cli'` (Meshy) anahtar istemez: sağlayıcının kendi CLI'ı oturumunu taşır.
+    filtered = filtered.filter(c => ['spend', 'quota'].includes(c.kind) && c.source !== 'cli');
   } else if (selectedTab === 'local') {
     // Yerel: veri DİSKTEN geliyor, anahtar gerekmiyor.
     //   'local'  → yerel çalıştırıcı (Ollama/LM Studio/Jan)
@@ -514,7 +524,11 @@ function filterProviders(list, selectedTab, searchQuery) {
     // 'tokens'ı API sekmesine koymak somut zarar verir: kartı görünmeyen kullanıcı,
     // var olmayan bir API anahtarını aramaya çıkar. Sekmenin cevapladığı soru
     // "bu veri nereden geliyor" — ikisinde de cevap: diskten.
-    filtered = filtered.filter(c => ['local', 'tokens'].includes(c.kind));
+    //   source 'cli' → sağlayıcının kendi CLI'ı (Antigravity, Meshy): anahtar istemez.
+    filtered = filtered.filter(c => ['local', 'tokens'].includes(c.kind) || c.source === 'cli');
+  } else if (selectedTab === 'manual') {
+    // Elle: ölçülemeyen abonelikler — sayı yok, kullanıcının yazdığı satırlar.
+    filtered = filtered.filter(c => c.kind === 'manual');
   }
   // selectedTab === 'all' ise hepsi
 
@@ -638,6 +652,18 @@ function providerBody(c) {
     const q = c.quota || {};
     const cls = barClass(q.pct, GLOBAL_THRESHOLDS);
     const unit = q.unit || t('units');
+    if (q.limit == null && q.pct == null) {
+      // Sağlayıcı yalnız KALANI bildiriyor (Meshy kredisi): bar çizilmez — paydası olmayan
+      // bir yüzde hiçbir şey ölçmez.
+      const cr = c.credits || {};
+      let body = `<div class="prov-stats">
+        <div><span class="pl">${t('remaining')} · ${esc(unit)}</span><b class="gold">${fmtCount(q.remaining)}</b></div>
+        ${cr.monthly != null ? `<div><span class="pl">${t('credMonthly')}</span><b>${fmtCount(cr.monthly)}</b></div>` : ''}
+        ${cr.permanent != null ? `<div><span class="pl">${t('credPermanent')}</span><b>${fmtCount(cr.permanent)}</b></div>` : ''}
+      </div>`;
+      if (q.reset) body += `<div class="pl-row muted"><span>${t('resetLabel')}</span><span>${fmtResetUnix(q.reset)}</span></div>`;
+      return body;
+    }
     let body = `<div class="prov-stats">
       <div><span class="pl">${t('used')}</span><b>${fmtCount(q.used)}</b></div>
       <div><span class="pl">${t('remaining')}</span><b class="gold">${fmtCount(q.remaining)}</b></div>
@@ -645,6 +671,17 @@ function providerBody(c) {
     <div class="prov-limit"><div class="pl-row"><span>${t('monthly')} ${esc(unit)} (${q.pct == null ? '—' : q.pct + '%'})</span>
       <span>${fmtCount(q.used)} / ${fmtCount(q.limit)}</span></div>${provMiniBar(q.pct, cls)}</div>`;
     if (q.reset) body += `<div class="pl-row muted"><span>${t('resetLabel')}</span><span>${fmtResetUnix(q.reset)}</span></div>`;
+    return body;
+  }
+
+  if (c.kind === 'manual') {          // ölçülemeyen abonelik — sayı YOK, yalnız "nereden bakılır"
+    const m = c.manual || {};
+    const safeUrl = (typeof m.url === 'string' && /^https?:\/\//.test(m.url)) ? m.url : null;
+    let body = `<div class="prov-stats"><div><span class="pl">${t('used')}</span>
+      <b class="muted">${m.value ? esc(m.value) : t('manualUnknown')}</b></div></div>`;
+    if (m.value) body += `<div class="pl-row muted"><span>${t('manualEntered')}</span><span>${esc(m.asOf || '—')}</span></div>`;
+    body += `<div class="prov-note">${esc(m.note || t('manualWhy'))}</div>`;
+    if (safeUrl) body += `<div class="pl-row"><a class="prov-link" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">${t('manualCheck')}</a></div>`;
     return body;
   }
   return '';
@@ -669,8 +706,10 @@ function renderProviders(list) {
   updateProviderDisplay();
 }
 function provShell(c, body) {
-  const dot = c.status === 'ok' ? 'ok' : c.status === 'offline' ? 'off' : 'err';
+  const dot = c.status === 'ok' ? 'ok' : (c.status === 'offline' || c.status === 'manual') ? 'off' : 'err';
   const badge = c.kind === 'quota' ? (c.tier || t('bQuota'))
+    : c.kind === 'manual' ? (c.plan ? `${t('bManual')} · ${c.plan}` : t('bManual'))
+    : c.kind === 'limit' ? (c.plan ? `${t('bSub')} · ${c.plan}` : t('bSub'))
     : c.kind === 'local' ? t('bLocal')
     : c.kind === 'tokens' ? (c.auth === 'yerel-log' ? t('bLocalLog') : (c.plan ? `${t('bSub')} · ${c.plan}` : t('bSub')))
     : (c.tier || '');
@@ -1100,7 +1139,7 @@ let currentProviders = [];  // Global state: mevcut sağlayıcı listesi
 // düzenlenebilir ve 127.0.0.1'deki başka bir sayfa da yazabilir. Bozuk bir değer paneli
 // çökertmiyordu ama daha kötüsünü yapıyordu — sessizce boş bir ızgara gösteriyordu:
 // hiçbir düğmeye uymayan sekme + "{bozuk-json" arama kutusu → "Eşleşme yok" (2026-08-12).
-const PANEL_TABS = ['all', 'active', 'api', 'local'];
+const PANEL_TABS = ['all', 'active', 'api', 'local', 'manual'];
 const SEARCH_MAX = 128;
 
 function sanitizeTab(value) {

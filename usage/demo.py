@@ -12,7 +12,7 @@ Determinizm: aynı çalıştırmada aynı sonuç. Math.random() yok, timestamp-b
 Schema: engine fonksiyonlarıyla AYNI yapı ve alan adları.
 """
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from . import pricing as _pricing
 
@@ -426,6 +426,26 @@ def collect(days: int = 30) -> list:
             'updated': datetime.fromtimestamp(now_ms / 1000).strftime('%H:%M:%S'),
         },
     ]
+    # Antigravity + Meshy: sentetik CLI çıktısı GERÇEK ayrıştırıcıdan geçer → demo kartının
+    # şekli üretimle aynı kalır (elle yazılmış kart zamanla sapar).
+    from .providers import antigravity as _agy, meshy as _meshy
+    reset_iso = (datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc)
+                 + timedelta(days=4, hours=6)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    cards.append(_agy._parse({'status': 'SUCCESS', 'command': {'name': 'usage', 'data': {'groups': [
+        {'name': 'Gemini Models', 'buckets': [
+            {'id': 'gemini-weekly', 'name': 'Weekly Limit Remaining', 'window': 'weekly',
+             'remaining_fraction': 0.59, 'reset_time': reset_iso}]}]}}}, now_ms))
+    cards.append(_meshy._parse({'ok': True, 'result': {
+        'balance': 640, 'monthly_credits': 440, 'permanent_credits': 200,
+        'monthly_resets_at': now_ms + 12 * 86400 * 1000}}))
+    # Elle satır: ölçülemeyen abonelik (kind='manual') — sayı yok, yalnız "nereden bakılır".
+    cards.append({
+        'id': 'midjourney', 'name': 'Midjourney', 'kind': 'manual',
+        'currency': None, 'available': True, 'status': 'manual', 'error': None,
+        'source': 'manual', 'plan': 'Basic',
+        'manual': {'note': 'Web only — no CLI, log or balance endpoint. Check the account page.',
+                   'url': 'https://www.midjourney.com/account', 'value': None, 'asOf': None},
+    })
     # Rozet gerçek yoldaki tek listeden gelir (providers.EXPERIMENTAL): demo kartları elle
     # yazılınca Aider rozetsiz kalmıştı — demo ekranı onu doğrulanmış gibi gösteriyordu.
     from .providers import EXPERIMENTAL

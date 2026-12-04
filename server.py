@@ -321,6 +321,12 @@ class Handler(BaseHTTPRequestHandler):
             # Yoksa user config'e göre süz
             self._json(200, viewconfig.filter_wire(wire)); return
 
+        if path in ('/v1/limits', '/v1/limits/'):
+            # Düz özet: sağlayıcı başına tek satır, PARA YOK (usage/summary.py). Aynı
+            # önbellekli wire'dan türetilir → /v1/usage ile çelişemez. Gizli kart süzülür.
+            from usage import summary
+            self._json(200, summary.from_wire(viewconfig.filter_wire(cached_wire()))); return
+
         if path in ('/api/settings', '/api/settings/'):
             # Eşik/yenileme/görüntüleme tercihleri + anahtarların **durumu**.
             # `keys` yalnız ad + set/unset taşır — değer hiçbir GET'ten çıkmaz (§güvenlik 3).

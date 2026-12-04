@@ -252,6 +252,15 @@ out="$(echo "$json" | jq -c --arg pid "$PROVIDER" --arg m_reset "$M_RESET" --arg
             "\n<b>" + .name + "</b>  models: " + ((.modelCount // 0) | tostring)
             + (if ((.running // []) | length) > 0 then " (running: " + ((.running | length) | tostring) + ")" else "" end)
           else "\n<b>" + .name + "</b>  <span color=\"#8fb6d6\">" + $m_svcoff + "</span>" end)
+        elif .kind == "limit" then
+          "\n<b>" + .name + "</b>" + limbars(.limits; $th)
+        elif .kind == "manual" then
+          "\n<b>" + .name + "</b>  <span color=\"#8fb6d6\">manual · not measured</span>"
+        elif .kind == "quota" and (.quota.pct == null) then
+          (if (.quota.remaining != null) then
+            "\n<b>" + .name + "</b>  " + (.quota.remaining|tostring) + " " + (.quota.unit // "units") + " left"
+            + (if (.quota.reset // 0) > 0 then rst(.quota.reset - now) else "" end)
+          else "" end)
         elif .kind == "quota" then
           "\n<b>" + .name + "</b>"
           + "\n  " + cbar(.quota.pct; $th) + " " + cpct(.quota.pct; $th)

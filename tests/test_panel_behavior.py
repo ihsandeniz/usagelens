@@ -107,8 +107,8 @@ class SavedPanelStateIsValidated(unittest.TestCase):
                          'a stored tab nobody can click was applied as-is')
 
     def test_the_real_tabs_survive(self):
-        r = self.run_cases(['all', 'active', 'api', 'local'], [])
-        self.assertEqual(r['tab'], ['all', 'active', 'api', 'local'])
+        r = self.run_cases(['all', 'active', 'api', 'local', 'manual'], [])
+        self.assertEqual(r['tab'], ['all', 'active', 'api', 'local', 'manual'])
 
     def test_a_search_string_is_bounded_and_never_null(self):
         r = self.run_cases([], [None, 42, 'x' * 500, '  ollama  '])
@@ -136,6 +136,7 @@ class ProviderFilter(unittest.TestCase):
         cls.by_kind = {}
         for c in cards:
             cls.by_kind.setdefault(c.get('kind'), []).append(c['id'])
+        cls.cli = {c['id'] for c in cards if c.get('source') == 'cli'}
 
     @classmethod
     def tearDownClass(cls):
@@ -153,23 +154,39 @@ class ProviderFilter(unittest.TestCase):
     # ── the tab answers "why is my card not here" ────────────────────────────
     def test_api_tab_holds_only_providers_that_need_a_key(self):
         shown = set(self.filter('api')['main']) | set(self.filter('api')['longtrail'])
-        expected = set(self.by_kind.get('spend', []) + self.by_kind.get('quota', []))
+        expected = set(self.by_kind.get('spend', []) + self.by_kind.get('quota', [])) - self.cli
         self.assertEqual(shown, expected)
+        self.assertNotIn('meshy', shown, 'Meshy is read through its own CLI login, not a key')
 
     def test_local_tab_holds_everything_read_from_disk(self):
         """'tokens' cards (Codex, Aider, Continue, Cody, Windsurf) parse local log files.
         Filing them under API sends a user hunting for a key that does not exist."""
         shown = set(self.filter('local')['main']) | set(self.filter('local')['longtrail'])
-        expected = set(self.by_kind.get('local', []) + self.by_kind.get('tokens', []))
+        expected = set(self.by_kind.get('local', []) + self.by_kind.get('tokens', [])) | self.cli
         self.assertEqual(shown, expected)
+        self.assertEqual(self.cli, {'antigravity', 'meshy'})
 
-    def test_the_two_tabs_partition_everything(self):
+    def test_manual_tab_holds_exactly_the_unmeasured_rows(self):
+        shown = set(self.filter('manual')['main']) | set(self.filter('manual')['longtrail'])
+        self.assertEqual(shown, set(self.by_kind['manual']))
+
+    def test_a_manual_row_is_never_folded_into_the_long_tail(self):
+        """The long tail is collapsed by default. An unmeasured subscription that the user
+        listed on purpose must stay in plain sight — hiding it is the bug it exists to fix."""
+        every = self.filter('all')
+        for pid in self.by_kind['manual']:
+            self.assertIn(pid, every['main'])
+            self.assertNotIn(pid, every['longtrail'])
+
+    def test_the_source_tabs_partition_everything(self):
         api = set(self.filter('api')['main']) | set(self.filter('api')['longtrail'])
         local = set(self.filter('local')['main']) | set(self.filter('local')['longtrail'])
+        manual = set(self.filter('manual')['main']) | set(self.filter('manual')['longtrail'])
         every = set(self.filter('all')['main']) | set(self.filter('all')['longtrail'])
 
         self.assertEqual(api & local, set(), 'a card appears under both tabs')
-        self.assertEqual(api | local, every, 'a card is reachable from neither tab')
+        self.assertEqual((api | local) & manual, set(), 'a manual row appears under a source tab')
+        self.assertEqual(api | local | manual, every, 'a card is reachable from no tab')
 
     # ── the long tail ────────────────────────────────────────────────────────
     def test_nodata_and_offline_are_collapsed_away(self):

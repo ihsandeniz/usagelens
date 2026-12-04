@@ -497,6 +497,19 @@ def _render_adapter(card, thresholds=None) -> list:
         out.append(f'     quota        {fmt_pct(quota.get("pct"))}'
                    f' of {fmt_count(quota.get("limit"))}'
                    f' ({fmt_count(quota.get("remaining"))} left)')
+    elif isinstance(quota, dict) and quota.get('remaining') is not None:
+        # The provider reports only what is left (Meshy credits): no denominator, no %.
+        out.append(f'     quota        {fmt_count(quota.get("remaining"))}'
+                   f' {quota.get("unit") or "units"} left')
+
+    manual = card.get('manual')
+    if isinstance(manual, dict):
+        value = manual.get('value')
+        out.append('     not measured' + (f' — entered by hand: {value}'
+                                          + (f' ({manual.get("asOf")})' if manual.get('asOf') else '')
+                                          if value else ' (manual row)'))
+        if manual.get('note'):
+            out.append(f'     {manual["note"]}')
 
     tokens = card.get('tokens') or {}
     total = card.get('total') or {}

@@ -152,9 +152,9 @@ total look complete.
 ```jsonc
 {
   "id": "codex", "name": "Codex",
-  "kind": "tokens",                    // "spend" | "tokens" | "local" | "quota"
+  "kind": "tokens",                    // "spend" | "tokens" | "local" | "quota" | "limit" | "manual"
   "available": true,
-  "status": "ok",                      // "ok" | "nodata" | "offline" | "error" | "partial"
+  "status": "ok",                      // "ok" | "nodata" | "offline" | "error" | "partial" | "manual"
   "truncated": false,                  // the scan hit a ceiling; the numbers are a floor
   "truncatedReason": null,             // "files" | "lines"
   "error": null,
@@ -211,6 +211,65 @@ exit 0 and start exactly the expensive job the user wanted blocked. `null` maps 
 still true, and an `ok` one is true unless the provider was used outside this log. `ageSec`
 is published so surfaces can show how old it is; `stale` is reserved for `expired`, where
 the number genuinely no longer describes the current window.
+
+### `kind: "limit"` and `source` (added 2026-12-04, Antigravity)
+
+A card that publishes **only** limit bars: no tokens, no money. Antigravity is the first —
+its `limits.weekly` comes from `agy usage --json`, which reports `remaining_fraction`; the
+wire converts it to the same *used* `pct` every other bar carries. `buckets[]` lists every
+quota bucket the CLI returned (`group`, `id`, `window`, `pct`, `remainingPct`, `resetAtMs`)
+for the day there are more groups than the three bar slots.
+
+`source` says where a card's numbers come from when the `kind` does not: `"cli"` (the
+vendor's own CLI — Antigravity, Meshy) or `"manual"`. Absent on older cards.
+
+### A `quota` with no total (added 2026-12-04, Meshy)
+
+Meshy reports credits **left** and nothing about the month's allowance, so its card has
+`quota.remaining` and `quota.reset` with `quota.used`, `quota.limit` and `quota.pct` all
+`null`, plus `credits: { "monthly": n, "permanent": n }`. A consumer must not draw a bar
+from a `null` `pct`; show the remaining count.
+
+### `kind: "manual"` / `status: "manual"` (added 2026-12-04)
+
+A subscription the user listed by hand because nothing on the machine can measure it
+(`manual_providers.json`). The card has no `limits`, `quota`, `spend` or `balance`:
+
+```jsonc
+{ "id": "midjourney", "name": "Midjourney", "kind": "manual", "status": "manual",
+  "source": "manual", "available": true, "currency": null, "error": null, "plan": "Basic",
+  "manual": { "note": "…", "url": "https://…", "value": "about half left", "asOf": "2026-12-04" } }
+```
+
+`manual.value` is free text typed by the user, never a measurement. A consumer that does
+not know `"manual"` should render the card as *unknown* — not as an error, and not hide it.
+
+## `/v1/limits` — the flat summary (added 2026-12-04)
+
+`GET /v1/limits` is derived from the same cached wire, for consumers that want one loop:
+
+```jsonc
+{ "schema": "limits/v1", "generatedAtMs": 1770000000000,
+  "thresholds": { "warn": 75, "crit": 90 },
+  "counts": { "total": 5, "measured": 4, "manual": 1 },
+  "rows": [
+    { "id": "claude", "name": "Claude Code", "kind": "limit",
+      "source": "live",                // "live" | "estimate" | "api" | "log" | "local" | "cli" | "manual"
+      "status": "ok",
+      "measured": true,                // false for a manual row
+      "pct": 52.1,                     // the worst non-stale bar; null = no percentage
+      "scope": "weekly",               // which bar that was
+      "level": "ok",                   // "ok" | "warn" | "crit" | "unknown" — from `thresholds`
+      "resetAtMs": 1770000000000,
+      "remaining": null,               // { "value": 640, "unit": "credits" } for count quotas
+      "plan": null,
+      "bars": [ { "scope": "session", "name": null, "pct": 12.0, "resetAtMs": 0,
+                  "stale": false, "expired": false } ] } ] }
+```
+
+**It never carries a money amount** — no spend, balance or currency — because this is the
+shape that ends up on a status bar or a lock screen. A money-only card still gets a row
+(`pct: null`). The user's hidden cards are filtered out, as on `/v1/usage`.
 
 ### `warningCodes` (added 2026-11-05, Codex)
 

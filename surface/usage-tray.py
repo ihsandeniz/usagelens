@@ -291,6 +291,9 @@ def _provider_line(p, th=None):
             name, (' <span color="%s">%s</span>' % (_COLORS['off'], plan)) if plan else '',
             round(tot / 1e6, 1), (' ≈ %s' % _num(usd, curr)) if usd else '')
         return head + _limit_lines(p, th)
+    if kind == 'limit':                      # yalnız limit barı yayınlayan kart (Antigravity)
+        lines = _limit_lines(p, th)
+        return ('<b>%s</b>' % name) + lines if lines else None
     if kind == 'local':
         if st == 'offline':
             return _L('<b>%s</b>  <span color="%s">service off</span>',

@@ -115,7 +115,10 @@ class YayinNotlari(unittest.TestCase):
         """Belgedeki 'doğrulanmış' bölüm (deneysel parantezinden önceki kısım) deneysel bir
         adaptörü saymamalı — eskiden Aider ve Continue orada duruyordu."""
         for rel, ayrac in (('README.tr.md', '**deneysel**'), ('docs/GUIDE.md', 'experimental ones')):
-            satir = next(s for s in oku(rel).splitlines() if '16 ad' in s)
+            # sayı sabitlenmez (16 → 18 olunca bu satır StopIteration verdi); sayının
+            # doğruluğunu test_limit_surfaces kayıt defterine karşı ölçüyor
+            satir = next(s for s in oku(rel).splitlines()
+                         if re.search(r'\d+ adapt(ör|ers)', s) and ayrac in s)
             ana = satir.split(ayrac, 1)[0]
             for ad in ('Aider', 'Continue', 'Cody', 'Windsurf', 'DeepSeek'):
                 with self.subTest(dosya=rel, ad=ad):

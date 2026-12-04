@@ -5,6 +5,19 @@ Release notes for 0.6.2 and earlier live on the
 
 ## Unreleased
 
+### Added
+
+- **Antigravity card.** If Google's `agy` CLI is installed, the panel shows the weekly
+  quota it reports (`agy usage`) as a limit bar with its reset time. No key needed.
+- **Meshy card.** If `meshy-cli` is installed, the panel shows the remaining credits and
+  the monthly reset (`meshy balance`). Meshy reports only what is left, so there is no
+  percentage bar.
+- **Manual rows for subscriptions that cannot be measured.** List them in
+  `manual_providers.json` in the config directory (see docs/GUIDE.md) and each gets a grey
+  card marked "manual", under a new **Manual** tab, instead of being silently absent.
+- **`GET /v1/limits`.** One flat row per provider (percentage, level, reset, remaining
+  credits) for status bars and widgets. It never carries a money amount.
+
 ### Changed
 
 - **The program now calls itself `usagelens`.** `--version` prints `usagelens X.Y.Z`

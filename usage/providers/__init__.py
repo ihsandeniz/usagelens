@@ -11,7 +11,9 @@ Kart 'kind' türleri:
   'spend'  → gerçek $ (currency/spend/balance/limit)     — OpenRouter
   'tokens' → token hacmi + $ tahmini (subscription)       — Codex
   'local'  → yerel/ücretsiz (models/running)              — Ollama
-  'quota'  → karakter/birim kotası + reset ($ yok)        — ElevenLabs
+  'quota'  → karakter/birim kotası + reset ($ yok)        — ElevenLabs, Meshy (kredi)
+  'limit'  → yalnız limit barları (CLI'ın bildirdiği kota)   — Antigravity
+  'manual' → ölçülemeyen abonelik; elle satır, sayı yok     — manual_providers.json
 
 Claude ayrı tutulur (engine.compute_spend/compute_usage) — burada tekrar edilmez.
 Tümü stdlib-only, salt-okunur, kısa timeout + TTL cache (429/ağ nezaketi).
@@ -20,14 +22,19 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from . import (openrouter, openai, deepseek, together, novita, deepinfra, huggingface,
-               elevenlabs, ollama, lmstudio, jan,
-               codex, aider, continuedev, cody, windsurf)
+               elevenlabs, meshy, ollama, lmstudio, jan,
+               codex, antigravity, aider, continuedev, cody, windsurf, manual)
 
 # Sıra = UI kart sırası: gerçek-$ API → kota → yerel → lokal-log
 _ADAPTERS = (openrouter, openai, deepseek, together, novita, deepinfra, huggingface,  # spend/quota API
-             elevenlabs,                                                     # quota (karakter)
+             elevenlabs, meshy,                                              # quota (karakter/kredi)
              ollama, lmstudio, jan,                                          # yerel/ücretsiz
-             codex, aider, continuedev, cody, windsurf)                      # lokal-log token
+             codex, antigravity,                                             # abonelik limiti
+             aider, continuedev, cody, windsurf)                             # lokal-log token
+
+#: Ölçülemeyen abonelikler (kullanıcının yazdığı liste). Tek modül, ÇOK kart → `_ADAPTERS`
+#: protokolüne (modül başına bir kart, kimlik = PROVIDER_ID) uymaz; her zaman en sonda.
+_MANUAL = manual
 
 TOTAL_TIMEOUT = 10  # tüm adaptörlerin toplam bütçesi (saniye) — deadline-based paylaşım
 
@@ -49,7 +56,24 @@ def name_of(provider_id: str):
     for mod in _ADAPTERS:
         if getattr(mod, 'PROVIDER_ID', None) == provider_id:
             return getattr(mod, 'PROVIDER_NAME', provider_id)
-    return None
+    try:
+        return _MANUAL.names().get(provider_id)
+    except Exception:
+        return None
+
+
+def _manual_cards(days, skip, only) -> list:
+    """Elle satırlar: yerel dosya okuması, ağ yok. Ölçülen bir adaptörle aynı kimliği
+       taşıyan satır düşer (ölçüm elle yazılanı ezer); gizli satır süzülür."""
+    try:
+        reserved = {getattr(m, 'PROVIDER_ID', None) for m in _ADAPTERS}
+        cards = _MANUAL.collect_many(days, reserved=reserved)
+    except Exception as e:
+        print(f'Provider manual error: {type(e).__name__}: {e}', file=sys.stderr)
+        return []
+    skip = set(skip or ())
+    return [c for c in cards
+            if c.get('id') not in skip and (only is None or c.get('id') in set(only))]
 
 
 def collect(days: int = 30, skip=(), only=None) -> list:
@@ -101,6 +125,7 @@ def collect(days: int = 30, skip=(), only=None) -> list:
                 if card.get('id') in EXPERIMENTAL:
                     card['experimental'] = True
                 cards.append(card)
+        cards.extend(_manual_cards(days, skip, only))
     finally:
         # Asılabilen thread'leri iptal et; shutdown'u beklemeden hemen dön (wait=False)
         # cancel_futures=True (py3.9+) henüz çalışmayan future'ları iptal eder

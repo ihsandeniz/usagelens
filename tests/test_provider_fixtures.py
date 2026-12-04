@@ -219,7 +219,7 @@ def validate_card(card, expected_kind=None, must_available=True):
     assert isinstance(card['status'], str), f"'status' str olmalı: {type(card['status'])}"
     assert isinstance(card['available'], bool), f"'available' bool olmalı: {type(card['available'])}"
 
-    assert card['kind'] in {'spend', 'tokens', 'local', 'quota'}, \
+    assert card['kind'] in {'spend', 'tokens', 'local', 'quota', 'limit', 'manual'}, \
         f"'kind' geçersiz: {card['kind']}"
 
     if expected_kind:
