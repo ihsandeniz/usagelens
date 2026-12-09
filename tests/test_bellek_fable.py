@@ -51,7 +51,7 @@ class Incremental(unittest.TestCase):
         return engine._scan_turns(0)
 
     def yaz(self, metin, kip='a'):
-        with open(self.f, kip, encoding='utf-8') as fh:
+        with open(self.f, kip, encoding='utf-8', newline='') as fh:
             fh.write(metin)
         # mtime çözünürlüğü kaba olan dosya sistemlerinde de "değişti" görünsün
         st = self.f.stat()
