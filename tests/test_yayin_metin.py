@@ -163,7 +163,8 @@ class YayinNotlari(unittest.TestCase):
         """`--version` çıktısı `usage-tracker X` → `usagelens X` oldu; kullanıcının görebileceği
         bir değişiklik, yayımlanmamış bölümde yazılı olmalı (ikinci göz bulgu 4)."""
         metin = oku('CHANGELOG.md')
-        bas = metin.index('## Unreleased')
+        # Yayından önce '## Unreleased', yayın hazırlığında '## 0.6.4' (ad değişikliğini taşıyan sürüm).
+        bas = metin.index('## Unreleased') if '## Unreleased' in metin else metin.index('## 0.6.4')
         bolum = metin[bas:metin.index('\n## ', bas + 1)]
         for parca in ('--version', '--help', 'usagelens X.Y.Z', 'usage-tracker X.Y.Z'):
             self.assertIn(parca, bolum)

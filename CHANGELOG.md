@@ -3,7 +3,7 @@
 Release notes for 0.6.2 and earlier live on the
 [GitHub releases page](https://github.com/ihsandeniz/usagelens/releases).
 
-## Unreleased
+## 0.6.4
 
 ### Added
 
